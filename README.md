@@ -43,9 +43,11 @@ npm start
 
 TURN 凭据会提供给浏览器用于建立媒体连接。建议使用支持短期凭据的 TURN 服务，并使用 HTTPS 部署。服务器进程需由 systemd、容器平台或进程管理器配置为自动启动和异常重启；应用心跳不能代替服务器进程守护，也不能保证设备休眠或网络中断时通话持续。
 
-## 部署到 Render
+## 部署到 Railway
 
-仓库包含 `render.yaml` Blueprint。将仓库推送到 GitHub 后，在 Render 选择 **New + → Blueprint** 并导入仓库。部署时填写管理员账号、至少 12 位管理员密码、至少 8 位坐席初始密码；TURN 配置可在 Render 服务的 Environment 页面设置。服务使用常驻 Starter 实例，不会因空闲自动休眠。
+仓库包含 `railway.json` 部署配置。登录 [Railway](https://railway.com/)，选择 **New Project → Deploy from GitHub repo**，授权 GitHub 后导入 `toyotacn/toyota` 仓库并选择 `refactored-garbanzo` 分支。Railway 会运行 `npm ci`、`npm start` 并通过 `/health` 检查服务。
+
+首次部署前，在服务的 **Variables** 中设置 `NODE_ENV=production`、`ADMIN_USERNAME`、至少 12 位的 `ADMIN_PASSWORD`，以及至少 8 位的 `SEAT_INITIAL_PASSWORD`。如有 TURN 服务，再设置 `TURN_URLS`、`TURN_USERNAME`、`TURN_CREDENTIAL`。然后在 **Settings → Networking** 生成公网域名；访客使用根地址，坐席页加 `/seat.html`，后台加 `/admin.html`。Railway 服务支持常驻进程和 WebSocket；实例与用量可能产生费用，请在部署界面确认当前计划和价格。
 
 当前坐席配置、会话和房间状态保存在内存中；进程重启后会重置为初始坐席账号、密码和会议码。生产使用前若需要保留后台修改，应增加持久化数据库。
 
