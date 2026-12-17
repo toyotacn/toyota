@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>坐席登录</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="app">
+      <section class="lobby">
+        <div class="brand"><div class="brand-mark">坐</div><span>坐席登录</span></div>
+        <h1>进入坐席</h1>
+        <form id="seatLoginForm" class="seat-login-form">
+          <label>
+            坐席账号
+            <input id="seatUsername" autocomplete="username" required />
+          </label>
+          <label>
+            密码
+            <input id="seatPassword" type="password" autocomplete="current-password" required />
+          </label>
+          <button class="primary" type="submit">登录并进入会议</button>
+        </form>
+        <p id="seatStatus" class="status" role="status"></p>
+        <a class="seat-link" href="/">加入会议</a>
+      </section>
+    </main>
+    <script>
+      const form = document.querySelector("#seatLoginForm");
+      const status = document.querySelector("#seatStatus");
+
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        status.textContent = "";
+        const username = document.querySelector("#seatUsername").value.trim();
+        const password = document.querySelector("#seatPassword").value;
+        try {
+          const response = await fetch("/api/seat/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username, password })
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "登录失败");
+          sessionStorage.setItem("seatToken", data.token);
+          sessionStorage.setItem("seatCode", data.code);
+          sessionStorage.setItem("seatName", data.name);
+          location.replace("/?mode=seat");
+        } catch (error) {
+          status.textContent = error.message;
+        }
+      });
+    </script>
+  </body>
+</html>

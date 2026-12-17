@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>坐席后台管理</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <style>
+      .admin { width: min(1180px, 100%); }
+      .admin h1 { margin: 18px 0 24px; }
+      .seat-table { display: grid; gap: 10px; }
+      .seat-row {
+        display: grid;
+        grid-template-columns: 70px minmax(110px, 1.2fr) minmax(110px, 1fr) 130px 80px 70px 70px;
+        gap: 8px;
+        align-items: center;
+        border: 1px solid #334155;
+        border-radius: 14px;
+        background: #111827;
+        padding: 12px;
+      }
+      .seat-row input {
+        min-width: 0;
+        height: 40px;
+        border: 1px solid #334155;
+        border-radius: 8px;
+        background: #0f172a;
+        color: white;
+        padding: 0 9px;
+      }
+      .seat-row button {
+        height: 40px;
+        border: 0;
+        border-radius: 8px;
+        background: #334155;
+        color: white;
+      }
+      .seat-row button.primary-small { background: #2563eb; }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+      }
+      .badge::before {
+        content: "";
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #64748b;
+      }
+      .badge.online::before { background: #22c55e; }
+      .badge.busy::before { background: #f59e0b; }
+      @media (max-width: 800px) {
+        .seat-row { grid-template-columns: 1fr 1fr; }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="app">
+      <section class="admin">
+        <div class="brand"><div class="brand-mark">管</div><span>后台管理</span></div>
+        <h1>10个坐席</h1>
+        <div id="seatTable" class="seat-table"></div>
+        <p id="adminStatus" class="status" role="status"></p>
+      </section>
+    </main>
+    <script>
+      const table = document.querySelector("#seatTable");
+      const status = document.querySelector("#adminStatus");
+
+      function credentials() {
+        const username = prompt("管理员账号", "admin");
+        if (username === null) throw new Error("已取消登录");
+        const password = prompt("管理员密码");
+        if (password === null) throw new Error("已取消登录");
+        return "Basic " + btoa(unescape(encodeURIComponent(username + ":" + password)));
+      }
+
+      let auth = sessionStorage.getItem("adminAuth");
+      if (!auth) {
+        try { auth = credentials(); sessionStorage.setItem("adminAuth", auth); }
+        catch (error) { status.textContent = error.message; }
+      }
+
+      async function api(url, options = {}) {
+        const response = await fetch(url, {
+          ...options,
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: auth,
+            ...(options.headers || {})
+          }
+        });
+        if (response.status === 401) {
+          sessionStorage.removeItem("adminAuth");
+          throw new Error("管理员认证失败");
+        }
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "操作失败");
+        return data;
+      }
+
+      async function load() {
+        try {
+          const data = await api("/api/admin/seats");
+          table.innerHTML = data.seats.map((seat) => `
+            <div class="seat-row">
+              <strong>#${seat.id}</strong>
+              <input data-field="name" data-id="${seat.id}" value="${escapeHtml(seat.name)}" aria-label="坐席名称" />
+              <input data-field="username" data-id="${seat.id}" value="${escapeHtml(seat.username)}" aria-label="坐席账号" />
+              <span class="badge ${seat.busy ? "busy" : seat.online ? "online" : ""}">
+                ${seat.busy ? "通话中" : seat.online ? "在线" : "离线"}
+              </span>
+              <button class="code-button" data-id="${seat.id}" title="重置会议码">${seat.code}</button>
+              <button class="primary-small save-button" data-id="${seat.id}">保存</button>
+              <button class="toggle-button" data-id="${seat.id}">${seat.enabled ? "停用" : "启用"}</button>
+            </div>
+          `).join("");
+          for (const button of table.querySelectorAll(".save-button")) {
+            button.addEventListener("click", () => saveSeat(Number(button.dataset.id)));
+          }
+          for (const button of table.querySelectorAll(".toggle-button")) {
+            button.addEventListener("click", () => toggleSeat(Number(button.dataset.id)));
+          }
+          for (const button of table.querySelectorAll(".code-button")) {
+            button.addEventListener("click", () => resetCode(Number(button.dataset.id)));
+          }
+        } catch (error) {
+          status.textContent = error.message;
+        }
+      }
+
+      function escapeHtml(value) {
+        const div = document.createElement("div");
+        div.textContent = value;
+        return div.innerHTML;
+      }
+
+      async function saveSeat(id) {
+        const row = table.querySelector(`.seat-row:has([data-id="${id}"])`);
+        const name = row.querySelector('[data-field="name"]').value;
+        const username = row.querySelector('[data-field="username"]').value;
+        const password = prompt("设置新密码（至少6位，留空表示不修改）");
+        if (password === null) return;
+        try {
+          await api(`/api/admin/seats/${id}`, {
+            method: "PATCH",
+            body: JSON.stringify({ name, username, ...(password ? { password } : {}) })
+          });
+          status.textContent = "坐席已保存";
+          await load();
+        } catch (error) {
+          status.textContent = error.message;
+        }
+
+        async function toggleSeat(id) {
+          const button = table.querySelector(`.toggle-button[data-id="${id}"]`);
+          const enable = button.textContent === "启用";
+          try {
+            await api(`/api/admin/seats/${id}`, {
+              method: "PATCH",
+              body: JSON.stringify({ enabled: enable })
+            });
+            status.textContent = enable ? "坐席已启用" : "坐席已停用";
+            await load();
+          } catch (error) {
+            status.textContent = error.message;
+          }
+        }
+      }
+
+      async function resetCode(id) {
+        if (!confirm("重置后旧会议码会立即失效，确定继续？")) return;
+        try {
+          const data = await api(`/api/admin/seats/${id}/reset-code`, { method: "POST" });
+          status.textContent = `会议码已更新：${data.code}`;
+          await load();
+        } catch (error) {
+          status.textContent = error.message;
+        }
+      }
+
+      load();
+    </script>
+  </body>
+</html>
