@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#111827" />
+    <title>在线 1v1 会议</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="app">
+      <section id="lobby" class="lobby">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">V</div>
+          <span>在线会议</span>
+        </div>
+        <h1>在线办理</h1>
+
+        <form id="joinForm" class="join-form">
+          <input
+            id="codeInput"
+            name="code"
+            inputmode="text"
+            autocomplete="off"
+            maxlength="8"
+            placeholder="会议码"
+            aria-label="会议码"
+          />
+          <button class="secondary" type="submit">确认</button>
+        </form>
+        <p id="lobbyStatus" class="status" role="status"></p>
+      </section>
+
+      <section id="meeting" class="meeting" hidden>
+        <header class="meeting-header">
+          <div>
+            <span class="eyebrow">会议码</span>
+            <button id="copyCode" class="code" type="button" title="复制会议码"></button>
+          </div>
+          <div class="connection">
+            <span id="connectionDot"></span>
+            <span id="connectionText">连接中</span>
+          </div>
+        </header>
+
+        <div class="video-grid">
+          <article class="video-tile remote-tile">
+            <video id="remoteVideo" autoplay playsinline></video>
+            <div id="remotePlaceholder" class="placeholder">
+              <div class="avatar">对</div>
+              <p>对方未共享屏幕</p>
+            </div>
+            <span class="name">对方</span>
+          </article>
+
+          <article class="video-tile local-tile">
+            <video id="localVideo" autoplay muted playsinline></video>
+            <div id="localPlaceholder" class="placeholder">
+              <div class="avatar">我</div>
+              <p>摄像头默认关闭</p>
+            </div>
+            <span class="name">我</span>
+          </article>
+        </div>
+
+        <div class="controls" aria-label="会议控制">
+          <button id="muteButton" class="control" type="button" title="静音">
+            <span class="icon" id="muteIcon">麦</span>
+            <span id="muteText">静音</span>
+          </button>
+          <button id="screenButton" class="control" type="button" title="共享屏幕">
+            <span class="icon">屏</span>
+            <span id="screenText">共享屏幕</span>
+          </button>
+          <button id="leaveButton" class="control danger" type="button" title="离开会议">
+            <span class="icon">离</span>
+            <span>离开</span>
+          </button>
+        </div>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>
