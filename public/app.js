@@ -707,6 +707,7 @@ document.addEventListener("visibilitychange", () => {
 
 joinForm.addEventListener("submit", (event) => {
   event.preventDefault();
+  offerInstallOnJoin();
   const code = normalizeCode(codeInput.value);
   if (!code) {
     setLobbyStatus("请输入会议码");
@@ -878,3 +879,56 @@ if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   });
 }
+
+// Add-to-home-screen prompt. Chrome only allows the native dialog after a tap, so the
+// banner has a button, and joining a meeting (a tap) also asks once per page load.
+const installBanner = document.querySelector("#installBanner");
+const INSTALL_DISMISSED_KEY = "installDismissed";
+let installPrompt;
+let installAsked = false;
+
+function installDismissed() {
+  try { return localStorage.getItem(INSTALL_DISMISSED_KEY) === "1"; } catch { return false; }
+}
+
+function isInstalled() {
+  return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+}
+
+async function runInstallPrompt() {
+  const promptEvent = installPrompt;
+  if (!promptEvent) return;
+  installPrompt = undefined;
+  installBanner.hidden = true;
+  try {
+    await promptEvent.prompt();
+    const choice = await promptEvent.userChoice;
+    if (choice.outcome === "dismissed") localStorage.setItem(INSTALL_DISMISSED_KEY, "1");
+  } catch {
+    // The browser may refuse to show the prompt; nothing else to do.
+  }
+}
+
+function offerInstallOnJoin() {
+  if (installAsked || !installPrompt || installDismissed() || isInstalled()) return;
+  installAsked = true;
+  void runInstallPrompt();
+}
+
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  if (window.AndroidMeeting || isInstalled() || installDismissed()) return;
+  installPrompt = event;
+  installBanner.hidden = false;
+});
+
+window.addEventListener("appinstalled", () => {
+  installPrompt = undefined;
+  installBanner.hidden = true;
+});
+
+document.querySelector("#installButton").addEventListener("click", () => void runInstallPrompt());
+document.querySelector("#installDismiss").addEventListener("click", () => {
+  installBanner.hidden = true;
+  try { localStorage.setItem(INSTALL_DISMISSED_KEY, "1"); } catch { /* storage unavailable */ }
+});
