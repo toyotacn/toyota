@@ -8,6 +8,9 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: "/ws" });
 
 const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
+// A dropped socket (backgrounded phone, brief network loss) keeps its seat in the room for
+// this long, so the other side is not told the peer left and the call is not torn down.
+const DISCONNECT_GRACE_MS = Number(process.env.DISCONNECT_GRACE_MS) || 30_000;
 const rooms = new Map();
 const seatSessions = new Map();
 
@@ -221,6 +224,13 @@ function leave(socket) {
   socket.roomCode = null;
 }
 
+function leaveAfterGrace(socket) {
+  if (!socket.roomCode) return;
+  clearTimeout(socket.leaveTimer);
+  socket.leaveTimer = setTimeout(() => leave(socket), DISCONNECT_GRACE_MS);
+  socket.leaveTimer.unref();
+}
+
 wss.on("connection", (socket) => {
   socket.isAlive = true;
   socket.roomCode = null;
@@ -366,14 +376,13 @@ wss.on("connection", (socket) => {
     }
   });
 
-  socket.on("close", () => leave(socket));
-  socket.on("error", () => leave(socket));
+  socket.on("close", () => leaveAfterGrace(socket));
+  socket.on("error", () => leaveAfterGrace(socket));
 });
 
 const heartbeatTimer = setInterval(() => {
   for (const socket of wss.clients) {
     if (!socket.isAlive) {
-      leave(socket);
       socket.terminate();
       continue;
     }
