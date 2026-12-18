@@ -14,8 +14,7 @@ const localPlaceholder = document.querySelector("#localPlaceholder");
 const muteButton = document.querySelector("#muteButton");
 const muteText = document.querySelector("#muteText");
 const muteIcon = document.querySelector("#muteIcon");
-const screenButton = document.querySelector("#screenButton");
-const screenText = document.querySelector("#screenText");
+const installControl = document.querySelector("#installControl");
 const pipButton = document.querySelector("#pipButton");
 const pipText = document.querySelector("#pipText");
 const leaveButton = document.querySelector("#leaveButton");
@@ -25,7 +24,7 @@ const connectionText = document.querySelector("#connectionText");
 let socket;
 let peerConnection;
 let localStream;
-let screenTrack;
+let remoteStream;
 let role;
 let reconnectTimer;
 let heartbeatTimer;
@@ -153,11 +152,7 @@ function connectSocket(joinCode) {
       remotePlaceholder.classList.remove("hidden");
       remotePlaceholder.querySelector("p").textContent = "对方已离开";
       remoteVideo.srcObject = null;
-      localPlaceholder.classList.remove("hidden");
-      remotePlaceholder.classList.remove("hidden");
-      remotePlaceholder.querySelector("p").textContent = "对方未共享屏幕";
-      screenText.textContent = "共享屏幕";
-      screenButton.classList.remove("active");
+      remoteStream = undefined;
       setConnection("failed", "对方已离开");
       resetPeerConnection();
     } else if (message.type === "signal") {
@@ -306,7 +301,8 @@ async function enterMeeting(code) {
   lobby.hidden = true;
   meeting.hidden = false;
   copyCode.textContent = code;
-  inviteLinkButton.hidden = Boolean(window.AndroidMeeting && !isSeatMode);
+  // Only seats share the invite link; guests never see it.
+  inviteLinkButton.hidden = !isSeatMode;
   setConnection("", "连接会议服务中");
   if (window.AndroidMeeting && isSeatMode) window.AndroidMeeting.setCallActive(true);
   if (!window.AndroidMeeting || isSeatMode) {
@@ -357,7 +353,6 @@ function createPeerConnection() {
   for (const track of localStream.getTracks()) {
     connection.addTrack(track, localStream);
   }
-  connection.addTransceiver("video", { direction: "sendrecv" });
 
   connection.onicecandidate = ({ candidate }) => {
     if (
@@ -371,17 +366,15 @@ function createPeerConnection() {
 
   connection.ontrack = (event) => {
     if (peerConnection !== connection) return;
-    remoteVideo.srcObject = event.streams[0];
-    if (event.track.kind === "video") {
-      const updateRemoteVideo = () => {
-        const isSharing = event.track.readyState === "live" && !event.track.muted;
-        remotePlaceholder.classList.toggle("hidden", isSharing);
-      };
-      event.track.onunmute = updateRemoteVideo;
-      event.track.onmute = updateRemoteVideo;
-      event.track.onended = updateRemoteVideo;
-      updateRemoteVideo();
-    }
+    // Collect every remote track in one stream so a track without its own stream cannot clear the audio.
+    if (!remoteStream) remoteStream = new MediaStream();
+    if (!remoteStream.getTracks().includes(event.track)) remoteStream.addTrack(event.track);
+    remoteVideo.srcObject = remoteStream;
+    remoteVideo.muted = false;
+    remoteVideo.volume = 1;
+    remoteVideo.play().catch(() => {});
+    remotePlaceholder.classList.remove("hidden");
+    remotePlaceholder.querySelector("p").textContent = "通话中";
     setConnection("", "音频已连接");
   };
 
@@ -419,7 +412,6 @@ async function makeOffer(iceRestart = false) {
     }
     const offer = await connection.createOffer({
       offerToReceiveAudio: true,
-      offerToReceiveVideo: true,
       iceRestart
     });
     await connection.setLocalDescription(offer);
@@ -543,7 +535,6 @@ function enterNativeMeeting(code) {
   copyCode.textContent = code;
   localPlaceholder.querySelector("p").textContent = "Android 原生音频通话";
   remotePlaceholder.querySelector("p").textContent = "Android 版仅支持音频通话";
-  screenButton.hidden = true;
   nativeMuted = false;
   muteButton.classList.remove("active");
   muteText.textContent = "静音";
@@ -649,7 +640,8 @@ const supportsPiP = (
   document.pictureInPictureEnabled &&
   typeof pipVideo.requestPictureInPicture === "function"
 ) || typeof pipVideo.webkitSetPresentationMode === "function";
-pipButton.hidden = !supportsPiP || (window.AndroidMeeting && !isSeatMode);
+pipButton.hidden = Boolean(window.AndroidMeeting && !isSeatMode);
+if (!supportsPiP) pipButton.title = "此浏览器不支持画中画";
 pipVideo.addEventListener("enterpictureinpicture", () => pipButton.classList.add("active"));
 pipVideo.addEventListener("leavepictureinpicture", () => pipButton.classList.remove("active"));
 
@@ -759,66 +751,6 @@ muteButton.addEventListener("click", () => {
   muteIcon.textContent = audioTrack.enabled ? "麦" : "静";
 });
 
-screenButton.addEventListener("click", async () => {
-  if (window.AndroidMeeting && !isSeatMode) return;
-  if (screenTrack) {
-    screenTrack.stop();
-    return;
-  }
-  if (!peerConnection) {
-    setConnection("failed", "音频尚未就绪");
-    return;
-  }
-  if (!navigator.mediaDevices?.getDisplayMedia) {
-    setConnection("failed", "此浏览器不支持屏幕共享");
-    return;
-  }
-
-  try {
-    const displayStream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 15, max: 30 } },
-      audio: false
-    });
-    screenTrack = displayStream.getVideoTracks()[0];
-    if (!screenTrack) return;
-
-    const videoSender = peerConnection.getTransceivers()
-      .find((transceiver) => transceiver.receiver.track.kind === "video")?.sender;
-    if (!videoSender) {
-      screenTrack.stop();
-      screenTrack = null;
-      setConnection("failed", "屏幕共享通道不可用");
-      return;
-    }
-
-    await videoSender.replaceTrack(screenTrack);
-    localVideo.srcObject = new MediaStream([screenTrack]);
-    localPlaceholder.classList.add("hidden");
-    screenText.textContent = "停止共享";
-    screenButton.classList.add("active");
-    screenTrack.addEventListener("ended", stopScreenShare, { once: true });
-  } catch (error) {
-    if (error.name !== "NotAllowedError") {
-      setConnection("failed", "无法共享屏幕");
-    }
-  }
-});
-
-async function stopScreenShare() {
-  const track = screenTrack;
-  screenTrack = null;
-  if (track && peerConnection) {
-    const videoSender = peerConnection.getTransceivers()
-      .find((transceiver) => transceiver.receiver.track.kind === "video")?.sender;
-    if (videoSender) await videoSender.replaceTrack(null);
-  }
-  if (track && track.readyState === "live") track.stop();
-  localVideo.srcObject = null;
-  localPlaceholder.classList.remove("hidden");
-  screenText.textContent = "共享屏幕";
-  screenButton.classList.remove("active");
-}
-
 leaveButton.addEventListener("click", () => {
   if (window.AndroidMeeting && !isSeatMode) {
     window.AndroidMeeting.leaveMeeting();
@@ -846,8 +778,7 @@ function returnLobby() {
   if (window.AndroidMeeting && isSeatMode) window.AndroidMeeting.setCallActive(false);
   if (peerConnection) peerConnection.close();
   peerConnection = null;
-  if (screenTrack) screenTrack.stop();
-  screenTrack = null;
+  remoteStream = undefined;
   if (localStream) localStream.getTracks().forEach((track) => track.stop());
   localStream = null;
   localVideo.srcObject = null;
@@ -887,58 +818,58 @@ if ("serviceWorker" in navigator) {
   });
 }
 
-// Add-to-home-screen prompt. Chrome only allows the native dialog after a tap, so the
-// banner has a button, and joining a meeting (a tap) also asks once per page load.
+// Add-to-home-screen. Chrome only exposes the native dialog after its own checks pass, so
+// the buttons use it when it is available and otherwise explain the manual steps.
 const installBanner = document.querySelector("#installBanner");
-const INSTALL_DISMISSED_KEY = "installDismissed";
 let installPrompt;
-let installAsked = false;
-
-function installDismissed() {
-  try { return localStorage.getItem(INSTALL_DISMISSED_KEY) === "1"; } catch { return false; }
-}
 
 function isInstalled() {
   return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 }
 
+function isIos() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
 async function runInstallPrompt() {
   const promptEvent = installPrompt;
-  if (!promptEvent) return;
+  if (!promptEvent) {
+    window.alert(isIos()
+      ? "点 Safari 底部的分享按钮，选择“添加到主屏幕”。"
+      : "点浏览器右上角菜单，选择“添加到主屏幕”或“安装应用”。");
+    return;
+  }
   installPrompt = undefined;
-  installBanner.hidden = true;
   try {
     await promptEvent.prompt();
-    const choice = await promptEvent.userChoice;
-    if (choice.outcome === "dismissed") localStorage.setItem(INSTALL_DISMISSED_KEY, "1");
+    await promptEvent.userChoice;
   } catch {
     // The browser may refuse to show the prompt; nothing else to do.
   }
 }
 
 function offerInstallOnJoin() {
-  if (installAsked || !installPrompt || installDismissed() || isInstalled()) return;
-  installAsked = true;
-  void runInstallPrompt();
+  if (installPrompt && !isInstalled()) void runInstallPrompt();
 }
 
 window.addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();
-  if (window.AndroidMeeting || isInstalled() || installDismissed()) return;
   installPrompt = event;
-  installBanner.hidden = false;
 });
 
 window.addEventListener("appinstalled", () => {
   installPrompt = undefined;
   installBanner.hidden = true;
+  installControl.hidden = true;
 });
 
-document.querySelector("#installButton").addEventListener("click", () => void runInstallPrompt());
-document.querySelector("#installDismiss").addEventListener("click", () => {
+if (window.AndroidMeeting || isInstalled()) {
   installBanner.hidden = true;
-  try { localStorage.setItem(INSTALL_DISMISSED_KEY, "1"); } catch { /* storage unavailable */ }
-});
+  installControl.hidden = true;
+}
+document.querySelector("#installButton").addEventListener("click", () => void runInstallPrompt());
+installControl.addEventListener("click", () => void runInstallPrompt());
 
 // iOS only lets audio start from a tap, and joining happens after a network round trip.
 // Start the silent loop inside the join tap and drop it if the meeting never opens.
@@ -948,17 +879,4 @@ function primeSilentAudio() {
   setTimeout(() => {
     if (meeting.hidden) stopSilentAudio();
   }, 10_000);
-}
-
-// Safari on iOS has no install prompt event: show how to add the site to the home screen.
-function isIos() {
-  return /iPad|iPhone|iPod/.test(navigator.userAgent)
-    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-}
-
-if (isIos() && !isInstalled() && !installDismissed() && !window.AndroidMeeting) {
-  document.querySelector("#installText").textContent =
-    "点浏览器底部的分享按钮，选择“添加到主屏幕”，切换应用时通话更稳定";
-  document.querySelector("#installButton").hidden = true;
-  installBanner.hidden = false;
 }

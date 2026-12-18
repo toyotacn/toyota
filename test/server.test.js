@@ -179,3 +179,56 @@ test("a dropped guest keeps the room for a grace period before the seat is told"
   returning.terminate();
   assert.equal(await waitFor(seatSocket, "peer-left"), true);
 });
+
+test("a guest can join a seat code before the seat arrives, and other codes are rejected", async (t) => {
+  const portServer = createServer();
+  await new Promise((resolve) => portServer.listen(0, "127.0.0.1", resolve));
+  const { port } = portServer.address();
+  await new Promise((resolve) => portServer.close(resolve));
+  const child = spawn(process.execPath, ["server.js"], {
+    env: { ...process.env, NODE_ENV: "test", PORT: String(port) },
+    stdio: "ignore"
+  });
+  const sockets = [];
+  t.after(() => {
+    for (const socket of sockets) socket.terminate();
+    child.kill("SIGTERM");
+  });
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    try {
+      if ((await fetch(`http://127.0.0.1:${port}/health`)).ok) break;
+    } catch { /* not up yet */ }
+    await delay(50);
+  }
+
+  const open = async () => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    sockets.push(socket);
+    socket.messages = [];
+    socket.on("message", (raw) => socket.messages.push(JSON.parse(raw.toString())));
+    await new Promise((resolve) => socket.once("open", resolve));
+    return socket;
+  };
+  const has = (socket, type) => socket.messages.some((m) => m.type === type);
+
+  const bad = await open();
+  bad.send(JSON.stringify({ type: "join", code: "999999" }));
+  await delay(200);
+  assert.equal(has(bad, "error"), true);
+
+  const guest = await open();
+  guest.send(JSON.stringify({ type: "join", code: "100001", clientId: "a".repeat(32) }));
+  await delay(200);
+  assert.equal(has(guest, "room-joined"), true);
+
+  const login = await (await fetch(`http://127.0.0.1:${port}/api/seat/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "seat1", password: "seat1" })
+  })).json();
+  const seat = await open();
+  seat.send(JSON.stringify({ type: "seat", code: login.code, token: login.token }));
+  await delay(300);
+  assert.equal(has(seat, "peer-joined"), true);
+  assert.equal(has(guest, "peer-joined"), true);
+});

@@ -180,6 +180,16 @@ function getRoom(code) {
   return room;
 }
 
+// A seat's room exists as soon as a guest or the seat asks for it, so either side can arrive first.
+function getOrCreateSeatRoom(code) {
+  const existing = getRoom(code);
+  if (existing) return existing;
+  if (!seats.some((seat) => seat.code === code && seat.enabled)) return null;
+  const room = { code, clients: [], updatedAt: Date.now() };
+  rooms.set(code, room);
+  return room;
+}
+
 function getPeer(room, socket) {
   return room.clients.find((client) => client !== socket);
 }
@@ -300,7 +310,7 @@ wss.on("connection", (socket) => {
     if (message.type === "rejoin") {
       const code = String(message.code || "").replace(/[^a-zA-Z0-9]/g, "").slice(0, 8).toUpperCase();
       const clientId = getClientId(message.clientId);
-      const room = getRoom(code);
+      const room = getOrCreateSeatRoom(code);
       if (!room) {
         send(socket, { type: "error", message: "会议已过期，请重新获取会议码" });
         return;
@@ -338,9 +348,9 @@ wss.on("connection", (socket) => {
         return;
       }
 
-      let room = getRoom(code);
+      const room = getOrCreateSeatRoom(code);
       if (!room) {
-        send(socket, { type: "error", message: "会议不存在或已过期" });
+        send(socket, { type: "error", message: "会议码无效" });
         return;
       }
       if (clientId) {
