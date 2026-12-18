@@ -104,15 +104,7 @@ function connectSocket(joinCode) {
 
     clearInterval(heartbeatTimer);
     connection.send(JSON.stringify({ type: "heartbeat" }));
-    heartbeatTimer = setInterval(() => {
-      if (connection.readyState === WebSocket.OPEN) {
-        if (Date.now() - lastServerHeartbeatAt > HEARTBEAT_TIMEOUT_MS) {
-          connection.close();
-          return;
-        }
-        connection.send(JSON.stringify({ type: "heartbeat" }));
-      }
-    }, HEARTBEAT_INTERVAL_MS);
+    heartbeatTimer = setInterval(heartbeatTick, HEARTBEAT_INTERVAL_MS);
 
     if (isSeatMode) {
       role = "seat";
@@ -195,6 +187,74 @@ function connectSocket(joinCode) {
   });
 }
 
+function heartbeatTick() {
+  const connection = socket;
+  if (!connection || connection.readyState !== WebSocket.OPEN) return;
+  if (Date.now() - lastServerHeartbeatAt > HEARTBEAT_TIMEOUT_MS) {
+    connection.close();
+    return;
+  }
+  connection.send(JSON.stringify({ type: "heartbeat" }));
+}
+
+// Keeps the web call alive while the page is in the background on Android Chrome:
+// a Worker ticker (not throttled like page timers), a Web Lock (prevents tab freezing),
+// a screen wake lock while visible, and a media session (shows a notification).
+let tickerWorker;
+let wakeLockSentinel;
+let releaseWebLock;
+
+async function requestScreenWakeLock() {
+  try {
+    if (!navigator.wakeLock || wakeLockSentinel || document.visibilityState !== "visible") return;
+    wakeLockSentinel = await navigator.wakeLock.request("screen");
+    wakeLockSentinel.addEventListener("release", () => { wakeLockSentinel = null; });
+  } catch {
+    wakeLockSentinel = null;
+  }
+}
+
+function startBackgroundKeepAlive() {
+  if (!tickerWorker && typeof Worker === "function") {
+    try {
+      const url = URL.createObjectURL(new Blob(
+        [`setInterval(() => postMessage(0), ${HEARTBEAT_INTERVAL_MS});`],
+        { type: "text/javascript" }
+      ));
+      tickerWorker = new Worker(url);
+      URL.revokeObjectURL(url);
+      tickerWorker.onmessage = heartbeatTick;
+    } catch {
+      tickerWorker = undefined;
+    }
+  }
+  if (!releaseWebLock && navigator.locks?.request) {
+    navigator.locks.request("meeting-call", () => new Promise((resolve) => { releaseWebLock = resolve; }))
+      .catch(() => {});
+  }
+  if ("mediaSession" in navigator) {
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: "通话中", artist: "会议" });
+      navigator.mediaSession.playbackState = "playing";
+    } catch {
+      // Media Session is optional.
+    }
+  }
+  void requestScreenWakeLock();
+}
+
+function stopBackgroundKeepAlive() {
+  if (tickerWorker) tickerWorker.terminate();
+  tickerWorker = undefined;
+  if (releaseWebLock) releaseWebLock();
+  releaseWebLock = undefined;
+  if (wakeLockSentinel) wakeLockSentinel.release().catch(() => {});
+  wakeLockSentinel = null;
+  if ("mediaSession" in navigator) {
+    try { navigator.mediaSession.playbackState = "none"; } catch { /* optional */ }
+  }
+}
+
 async function enterMeeting(code) {
   pendingJoinCode = code;
   lobby.hidden = true;
@@ -203,7 +263,10 @@ async function enterMeeting(code) {
   inviteLinkButton.hidden = Boolean(window.AndroidMeeting && !isSeatMode);
   setConnection("", "连接会议服务中");
   if (window.AndroidMeeting && isSeatMode) window.AndroidMeeting.setCallActive(true);
-  if (!window.AndroidMeeting || isSeatMode) startPictureInPicturePreview();
+  if (!window.AndroidMeeting || isSeatMode) {
+    startPictureInPicturePreview();
+    startBackgroundKeepAlive();
+  }
 
   try {
     const configResponse = await fetch("/api/rtc-config", { cache: "no-store" });
@@ -595,7 +658,10 @@ window.addEventListener("online", resumeConnection);
 window.addEventListener("focus", resumeConnection);
 window.addEventListener("pageshow", resumeConnection);
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") resumeConnection();
+  if (document.visibilityState === "visible") {
+    resumeConnection();
+    if (tickerWorker) void requestScreenWakeLock();
+  }
 });
 
 joinForm.addEventListener("submit", (event) => {
@@ -724,6 +790,7 @@ function returnLobby() {
   clearInterval(heartbeatTimer);
   clearTimeout(reconnectTimer);
   stopPictureInPicturePreview();
+  stopBackgroundKeepAlive();
   roomJoined = false;
   peerIsPresent = false;
   pendingSignalData = [];
