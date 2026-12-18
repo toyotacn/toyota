@@ -203,6 +203,41 @@ function heartbeatTick() {
 let tickerWorker;
 let wakeLockSentinel;
 let releaseWebLock;
+let silentAudio;
+
+// One second of 8 kHz silence as a WAV file, looped so Chrome treats the page as playing audio.
+function silentWavUrl() {
+  const samples = 8000;
+  const buffer = new ArrayBuffer(44 + samples);
+  const view = new DataView(buffer);
+  const write = (offset, text) => [...text].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
+  write(0, "RIFF");
+  view.setUint32(4, 36 + samples, true);
+  write(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 8000, true);
+  view.setUint32(28, 8000, true);
+  view.setUint16(32, 1, true);
+  view.setUint16(34, 8, true);
+  write(36, "data");
+  view.setUint32(40, samples, true);
+  new Uint8Array(buffer, 44).fill(128);
+  return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+}
+
+function startSilentAudio() {
+  if (silentAudio) return;
+  try {
+    silentAudio = new Audio(silentWavUrl());
+    silentAudio.loop = true;
+    silentAudio.volume = 0.01;
+    silentAudio.play().catch(() => { silentAudio = undefined; });
+  } catch {
+    silentAudio = undefined;
+  }
+}
 
 async function requestScreenWakeLock() {
   try {
@@ -240,10 +275,16 @@ function startBackgroundKeepAlive() {
       // Media Session is optional.
     }
   }
+  startSilentAudio();
   void requestScreenWakeLock();
 }
 
 function stopBackgroundKeepAlive() {
+  if (silentAudio) {
+    silentAudio.pause();
+    URL.revokeObjectURL(silentAudio.src);
+    silentAudio = undefined;
+  }
   if (tickerWorker) tickerWorker.terminate();
   tickerWorker = undefined;
   if (releaseWebLock) releaseWebLock();
@@ -830,4 +871,10 @@ if (isSeatMode) {
 } else {
   const inviteCode = normalizeCode(new URLSearchParams(location.search).get("code") || "");
   if (inviteCode) codeInput.value = inviteCode;
+}
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
 }
