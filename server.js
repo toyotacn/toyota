@@ -61,6 +61,12 @@ const seats = Array.from({ length: 10 }, (_, index) => {
   };
 });
 
+// Short invite link: /j/100001 -> /?code=100001
+app.get("/j/:code", (req, res) => {
+  const code = String(req.params.code).replace(/\D/g, "").slice(0, 12);
+  res.redirect(302, code ? `/?code=${code}` : "/");
+});
+
 app.get("/health", (_req, res) => {
   res.json({ status: "ok" });
 });

@@ -673,8 +673,7 @@ pipButton.addEventListener("click", async () => {
 });
 
 inviteLinkButton.addEventListener("click", async () => {
-  const inviteUrl = new URL("/", location.href);
-  inviteUrl.searchParams.set("code", copyCode.textContent);
+  const inviteUrl = new URL(`/j/${encodeURIComponent(copyCode.textContent)}`, location.href);
   const shareData = {
     title: "在线会议",
     text: `会议码：${copyCode.textContent}`,
