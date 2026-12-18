@@ -283,6 +283,7 @@ public final class MainActivity extends Activity {
                 .apply();
             requestNotificationPermission();
             requestIgnoreBatteryOptimizations();
+            updateAutoEnterPictureInPicture(true);
         } catch (RuntimeException error) {
             clearActiveCallState();
             dispatchNativeEvent("error", "无法启动 Android 通话服务");
@@ -297,8 +298,26 @@ public final class MainActivity extends Activity {
         return false;
     }
 
+    // Android 12+ enters PiP by itself when the user swipes home or switches apps with
+    // gesture navigation, where onUserLeaveHint is not reliable. Older versions rely on
+    // onUserLeaveHint and the back button below.
+    private void updateAutoEnterPictureInPicture(boolean enabled) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        try {
+            setPictureInPictureParams(
+                new PictureInPictureParams.Builder()
+                    .setAspectRatio(new android.util.Rational(16, 9))
+                    .setAutoEnterEnabled(enabled)
+                    .build()
+            );
+        } catch (RuntimeException ignored) {
+            // The device may not allow picture-in-picture; the foreground service still runs.
+        }
+    }
+
     private void clearActiveCallState() {
         callActive = false;
+        updateAutoEnterPictureInPicture(false);
         activeRoomCode = null;
         getSharedPreferences(PREFERENCES, MODE_PRIVATE)
             .edit()
@@ -325,6 +344,7 @@ public final class MainActivity extends Activity {
         @android.webkit.JavascriptInterface
         public void setCallActive(boolean active) {
             callActive = active;
+            runOnUiThread(() -> updateAutoEnterPictureInPicture(active));
         }
 
         @android.webkit.JavascriptInterface
