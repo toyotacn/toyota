@@ -223,7 +223,9 @@ function silentWavUrl() {
   view.setUint16(34, 8, true);
   write(36, "data");
   view.setUint32(40, samples, true);
-  new Uint8Array(buffer, 44).fill(128);
+  // Chrome ignores digital silence, so use a 25 Hz +-1 LSB wave: below hearing, but not silent.
+  const pcm = new Uint8Array(buffer, 44);
+  for (let i = 0; i < samples; i++) pcm[i] = 128 + (Math.floor(i / 160) % 2 ? 1 : -1);
   return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
 }
 
@@ -698,6 +700,8 @@ inviteLinkButton.addEventListener("click", async () => {
   }
 });
 
+document.addEventListener("freeze", () => console.info("page frozen"));
+document.addEventListener("resume", resumeConnection);
 window.addEventListener("online", resumeConnection);
 window.addEventListener("focus", resumeConnection);
 window.addEventListener("pageshow", resumeConnection);
