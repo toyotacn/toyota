@@ -227,6 +227,13 @@ function silentWavUrl() {
   return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
 }
 
+function stopSilentAudio() {
+  if (!silentAudio) return;
+  silentAudio.pause();
+  URL.revokeObjectURL(silentAudio.src);
+  silentAudio = undefined;
+}
+
 function startSilentAudio() {
   if (silentAudio) return;
   try {
@@ -280,11 +287,7 @@ function startBackgroundKeepAlive() {
 }
 
 function stopBackgroundKeepAlive() {
-  if (silentAudio) {
-    silentAudio.pause();
-    URL.revokeObjectURL(silentAudio.src);
-    silentAudio = undefined;
-  }
+  stopSilentAudio();
   if (tickerWorker) tickerWorker.terminate();
   tickerWorker = undefined;
   if (releaseWebLock) releaseWebLock();
@@ -708,6 +711,7 @@ document.addEventListener("visibilitychange", () => {
 joinForm.addEventListener("submit", (event) => {
   event.preventDefault();
   offerInstallOnJoin();
+  primeSilentAudio();
   const code = normalizeCode(codeInput.value);
   if (!code) {
     setLobbyStatus("请输入会议码");
@@ -932,3 +936,26 @@ document.querySelector("#installDismiss").addEventListener("click", () => {
   installBanner.hidden = true;
   try { localStorage.setItem(INSTALL_DISMISSED_KEY, "1"); } catch { /* storage unavailable */ }
 });
+
+// iOS only lets audio start from a tap, and joining happens after a network round trip.
+// Start the silent loop inside the join tap and drop it if the meeting never opens.
+function primeSilentAudio() {
+  if (window.AndroidMeeting) return;
+  startSilentAudio();
+  setTimeout(() => {
+    if (meeting.hidden) stopSilentAudio();
+  }, 10_000);
+}
+
+// Safari on iOS has no install prompt event: show how to add the site to the home screen.
+function isIos() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+if (isIos() && !isInstalled() && !installDismissed() && !window.AndroidMeeting) {
+  document.querySelector("#installText").textContent =
+    "点浏览器底部的分享按钮，选择“添加到主屏幕”，切换应用时通话更稳定";
+  document.querySelector("#installButton").hidden = true;
+  installBanner.hidden = false;
+}
