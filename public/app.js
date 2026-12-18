@@ -240,7 +240,7 @@ function startBackgroundKeepAlive() {
       // Media Session is optional.
     }
   }
-  requestScreenWakeLock();
+  void requestScreenWakeLock();
 }
 
 function stopBackgroundKeepAlive() {
@@ -660,7 +660,7 @@ window.addEventListener("pageshow", resumeConnection);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     resumeConnection();
-    if (tickerWorker) requestScreenWakeLock();
+    if (tickerWorker) void requestScreenWakeLock();
   }
 });
 
