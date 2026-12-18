@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.net.wifi.WifiManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -84,6 +85,7 @@ public final class CallKeepAliveService extends Service {
     private AudioTrack localAudioTrack;
 
     private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
     private AudioManager audioManager;
     private AudioFocusRequest audioFocusRequest;
     private AudioManager.OnAudioFocusChangeListener audioFocusListener;
@@ -103,6 +105,12 @@ public final class CallKeepAliveService extends Service {
             "ToyotaMeeting::NativeCall"
         );
         wakeLock.setReferenceCounted(false);
+
+        WifiManager wifiManager = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+        if (wifiManager != null) {
+            wifiLock = wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ToyotaMeeting::NativeCall");
+            wifiLock.setReferenceCounted(false);
+        }
 
         audioManager = getSystemService(AudioManager.class);
         previousAudioMode = audioManager.getMode();
@@ -141,6 +149,7 @@ public final class CallKeepAliveService extends Service {
         try {
             startForegroundCallNotification();
             if (!wakeLock.isHeld()) wakeLock.acquire();
+            if (wifiLock != null && !wifiLock.isHeld()) wifiLock.acquire();
             requestAudioFocus();
         } catch (RuntimeException error) {
             publishEvent("error", "无法启动后台通话服务");
@@ -725,6 +734,7 @@ public final class CallKeepAliveService extends Service {
         if (audioDeviceModule != null) audioDeviceModule.release();
         releaseAudioFocus();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         if (callThread != null) callThread.quitSafely();
         super.onDestroy();
     }

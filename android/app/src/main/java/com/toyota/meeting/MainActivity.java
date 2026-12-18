@@ -12,6 +12,8 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -197,6 +199,17 @@ public final class MainActivity extends Activity {
         );
     }
 
+    private void requestIgnoreBatteryOptimizations() {
+        PowerManager power = getSystemService(PowerManager.class);
+        if (power == null || power.isIgnoringBatteryOptimizations(getPackageName())) return;
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                .setData(Uri.parse("package:" + getPackageName())));
+        } catch (RuntimeException ignored) {
+            // Some devices do not expose this screen; the foreground service still runs.
+        }
+    }
+
     private void requestNotificationPermission() {
         if (Build.VERSION.SDK_INT >= 33
             && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -269,6 +282,7 @@ public final class MainActivity extends Activity {
                 .putString(ACTIVE_ROOM_CODE, code)
                 .apply();
             requestNotificationPermission();
+            requestIgnoreBatteryOptimizations();
         } catch (RuntimeException error) {
             clearActiveCallState();
             dispatchNativeEvent("error", "无法启动 Android 通话服务");
