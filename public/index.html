@@ -37,6 +37,9 @@
             <span class="eyebrow">会议码</span>
             <button id="copyCode" class="code" type="button" title="复制会议码"></button>
           </div>
+          <button id="inviteLinkButton" class="control invite-link" type="button" title="分享会议链接">
+            <span id="inviteLinkText">分享链接</span>
+          </button>
           <div class="connection">
             <span id="connectionDot"></span>
             <span id="connectionText">连接中</span>
@@ -62,6 +65,7 @@
             <span class="name">我</span>
           </article>
         </div>
+        <video id="pipVideo" class="pip-video" autoplay muted playsinline aria-hidden="true"></video>
 
         <div class="controls" aria-label="会议控制">
           <button id="muteButton" class="control" type="button" title="静音">
@@ -71,6 +75,10 @@
           <button id="screenButton" class="control" type="button" title="共享屏幕">
             <span class="icon">屏</span>
             <span id="screenText">共享屏幕</span>
+          </button>
+          <button id="pipButton" class="control" type="button" title="画中画">
+            <span class="icon">PiP</span>
+            <span id="pipText">画中画</span>
           </button>
           <button id="leaveButton" class="control danger" type="button" title="离开会议">
             <span class="icon">离</span>

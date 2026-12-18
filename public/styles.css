@@ -227,6 +227,16 @@ h1 {
   object-fit: cover;
 }
 
+.pip-video {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 2px;
+  height: 2px;
+  opacity: 0.01;
+  pointer-events: none;
+}
+
 .remote-tile { grid-area: 1 / 1; }
 
 .local-tile {

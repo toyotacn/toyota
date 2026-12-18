@@ -175,6 +175,23 @@ function getPeer(room, socket) {
   return room.clients.find((client) => client !== socket);
 }
 
+function replaceRoomClient(room, currentSocket, isSameClient) {
+  const replacedClients = room.clients.filter((client) =>
+    client !== currentSocket && isSameClient(client)
+  );
+  if (!replacedClients.length) return;
+
+  room.clients = room.clients.filter((client) => !replacedClients.includes(client));
+  for (const client of replacedClients) {
+    client.roomCode = null;
+    client.close(4001, "Replaced by reconnect");
+  }
+}
+
+function getClientId(value) {
+  return typeof value === "string" && /^[a-f0-9]{32}$/i.test(value) ? value : null;
+}
+
 function touch(room) {
   room.updatedAt = Date.now();
 }
@@ -246,6 +263,7 @@ wss.on("connection", (socket) => {
         room = { code: seatCode, clients: [], updatedAt: Date.now() };
         rooms.set(seatCode, room);
       }
+      replaceRoomClient(room, socket, (client) => client.seatId === seat.id);
       if (room.clients.length >= 2 && !room.clients.includes(socket)) {
         send(socket, { type: "error", message: "该坐席会议已满" });
         return;
@@ -265,9 +283,19 @@ wss.on("connection", (socket) => {
 
     if (message.type === "rejoin") {
       const code = String(message.code || "").replace(/[^a-zA-Z0-9]/g, "").slice(0, 8).toUpperCase();
+      const clientId = getClientId(message.clientId);
       const room = getRoom(code);
       if (!room) {
         send(socket, { type: "error", message: "会议已过期，请重新获取会议码" });
+        return;
+      }
+      if (clientId) {
+        replaceRoomClient(room, socket, (client) =>
+          !client.seatId && client.clientId === clientId
+        );
+      }
+      if (room.clients.includes(socket)) {
+        send(socket, { type: "room-joined", code, role: "callee" });
         return;
       }
       if (room.clients.length >= 2) {
@@ -277,6 +305,7 @@ wss.on("connection", (socket) => {
 
       room.clients.push(socket);
       socket.roomCode = code;
+      socket.clientId = clientId;
       touch(room);
       room.emptyUntil = null;
       send(socket, { type: "room-joined", code, role: "callee" });
@@ -287,6 +316,7 @@ wss.on("connection", (socket) => {
 
     if (message.type === "join") {
       const code = String(message.code || "").replace(/[^a-zA-Z0-9]/g, "").slice(0, 8).toUpperCase();
+      const clientId = getClientId(message.clientId);
       if (!code) {
         send(socket, { type: "error", message: "请输入会议码" });
         return;
@@ -297,6 +327,11 @@ wss.on("connection", (socket) => {
         send(socket, { type: "error", message: "会议不存在或已过期" });
         return;
       }
+      if (clientId) {
+        replaceRoomClient(room, socket, (client) =>
+          !client.seatId && client.clientId === clientId
+        );
+      }
       if (room.clients.includes(socket)) return;
       if (room.clients.length >= 2) {
         send(socket, { type: "error", message: "会议已满（仅支持 1 对 1）" });
@@ -305,6 +340,7 @@ wss.on("connection", (socket) => {
 
       room.clients.push(socket);
       socket.roomCode = code;
+      socket.clientId = clientId;
       touch(room);
 
       send(socket, { type: "room-joined", code, role: "callee" });
