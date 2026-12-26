@@ -4,6 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>坐席登录</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon-192.png" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -23,10 +25,24 @@
           <button class="primary" type="submit">登录并进入会议</button>
         </form>
         <p id="seatStatus" class="status" role="status"></p>
-        <a class="seat-link" href="/">加入会议</a>
+        <button id="installSeat" class="secondary" type="button">添加到主屏幕</button>
       </section>
     </main>
     <script>
+      let installPrompt;
+      window.addEventListener("beforeinstallprompt", (event) => {
+        event.preventDefault();
+        installPrompt = event;
+      });
+      document.querySelector("#installSeat").addEventListener("click", async () => {
+        if (!installPrompt) {
+          alert("点浏览器菜单（iPhone 点分享按钮），选择“添加到主屏幕”。");
+          return;
+        }
+        const promptEvent = installPrompt;
+        installPrompt = undefined;
+        await promptEvent.prompt();
+      });
       const form = document.querySelector("#seatLoginForm");
       const status = document.querySelector("#seatStatus");
 

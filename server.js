@@ -8,6 +8,9 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: "/ws" });
 
 const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
+// A dropped socket (backgrounded phone, brief network loss) keeps its seat in the room for
+// this long, so the other side is not told the peer left and the call is not torn down.
+const DISCONNECT_GRACE_MS = Number(process.env.DISCONNECT_GRACE_MS) || 30_000;
 const rooms = new Map();
 const seatSessions = new Map();
 
@@ -56,6 +59,12 @@ const seats = Array.from({ length: 10 }, (_, index) => {
     code: String(100001 + index),
     enabled: true
   };
+});
+
+// Short invite link: /j/100001 -> /?code=100001
+app.get("/j/:code", (req, res) => {
+  const code = String(req.params.code).replace(/\D/g, "").slice(0, 12);
+  res.redirect(302, code ? `/?code=${code}` : "/");
 });
 
 app.get("/health", (_req, res) => {
@@ -171,6 +180,16 @@ function getRoom(code) {
   return room;
 }
 
+// A seat's room exists as soon as a guest or the seat asks for it, so either side can arrive first.
+function getOrCreateSeatRoom(code) {
+  const existing = getRoom(code);
+  if (existing) return existing;
+  if (!seats.some((seat) => seat.code === code && seat.enabled)) return null;
+  const room = { code, clients: [], updatedAt: Date.now() };
+  rooms.set(code, room);
+  return room;
+}
+
 function getPeer(room, socket) {
   return room.clients.find((client) => client !== socket);
 }
@@ -219,6 +238,13 @@ function leave(socket) {
 
   if (room.clients.length === 0) room.emptyUntil = Date.now() + 5 * 60 * 1000;
   socket.roomCode = null;
+}
+
+function leaveAfterGrace(socket) {
+  if (!socket.roomCode) return;
+  clearTimeout(socket.leaveTimer);
+  socket.leaveTimer = setTimeout(() => leave(socket), DISCONNECT_GRACE_MS);
+  socket.leaveTimer.unref();
 }
 
 wss.on("connection", (socket) => {
@@ -284,7 +310,7 @@ wss.on("connection", (socket) => {
     if (message.type === "rejoin") {
       const code = String(message.code || "").replace(/[^a-zA-Z0-9]/g, "").slice(0, 8).toUpperCase();
       const clientId = getClientId(message.clientId);
-      const room = getRoom(code);
+      const room = getOrCreateSeatRoom(code);
       if (!room) {
         send(socket, { type: "error", message: "会议已过期，请重新获取会议码" });
         return;
@@ -322,9 +348,9 @@ wss.on("connection", (socket) => {
         return;
       }
 
-      let room = getRoom(code);
+      const room = getOrCreateSeatRoom(code);
       if (!room) {
-        send(socket, { type: "error", message: "会议不存在或已过期" });
+        send(socket, { type: "error", message: "会议码无效" });
         return;
       }
       if (clientId) {
@@ -366,14 +392,13 @@ wss.on("connection", (socket) => {
     }
   });
 
-  socket.on("close", () => leave(socket));
-  socket.on("error", () => leave(socket));
+  socket.on("close", () => leaveAfterGrace(socket));
+  socket.on("error", () => leaveAfterGrace(socket));
 });
 
 const heartbeatTimer = setInterval(() => {
   for (const socket of wss.clients) {
     if (!socket.isAlive) {
-      leave(socket);
       socket.terminate();
       continue;
     }
